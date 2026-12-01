@@ -1,0 +1,61 @@
+First Prompt: Build the EXTRACTION stage of an RFQ pipeline in Python 3. Rules only: no LLM, no network calls. Libraries available: pdfplumber, openpyxl, pydantic v2, rapidfuzz (see requirements.txt), installed in the virtual environment at .venv. Run every Python command with .venv\Scripts\python.exe (or after .\.venv\Scripts\Activate.ps1), never the global Python. The pipeline must NEVER read data/answer_key/.
+
+Create:
+- src/__init__.py (empty)
+- src/config.py: DATA_DIR = "data", RFQ_DIR = "data/rfqs", OUTPUT_DIR = "outputs", REVIEW_THRESHOLD = 0.8
+- src/schema.py
+- src/extract.py
+
+1) src/schema.py (pydantic v2)
+- MatchMethod = Literal["ridgeline_part_number", "cross_reference", "description", "llm"] | None
+- LineItem: line:int, as_written:str (non-empty), quantity: float|None (store whole numbers as int), unit: str|None, ridgeline_part_number: str|None, match_method: MatchMethod = None, confidence: float|None (0..1), needs_review: bool = False, flags: list[str] = [], note: str|None = None.
+  Internal fields that are NOT written to output: description: str = "" (text used for matching) and part_hint: str|None = None (part number the customer wrote). Unit-was-written flag: unit_explicit: bool = False (internal too).
+- RFQDraft: rfq_id:str, customer_id:str|None, customer_name:str|None, lines: list[LineItem], non_item_rows: list[str] = [].
+- A to_output_dict() on RFQDraft that writes keys in this order: rfq_id, customer_id, customer_name, lines, non_item_rows; each line in this order: line, as_written, quantity, unit, ridgeline_part_number, match_method, confidence, needs_review, flags, note (omit note when None). Internal fields are excluded.
+
+2) src/extract.py — extract(path) -> RFQDraft. One loader per file extension, all producing raw rows, then ONE shared row parser.
+- .txt (email): drop header lines (From:, To:, Date:, Subject:). If the text has "---------- Forwarded message" or "---------- Original message" separators, split into messages; item lines come from the OLDEST message (the last one); keep the newer messages' text as thread_text.
+  Item lines = bullet lines ("-", "*", "•", "1."). If there are no bullets: every body line except empty lines, lines ending with ":", greetings/sign-offs (hi, hello, thanks, regards, "sent from"), and everything after a sign-off line.
+- .pdf: pdfplumber extract_tables(). The header row is the one containing "Qty". Map columns BY HEADER NAME (case-insensitive contains): part ("part" or "item #"), description ("desc"), quantity ("qty"), unit ("uom" or "unit"). Never by position.
+- .xlsx: openpyxl, same header detection and header-name column mapping. A row with no quantity and no part number is NOT a line item: put its text in non_item_rows.
+- .png/.jpg/.jpeg: return a stub draft with ONE line: as_written "entire RFQ", quantity null, unit null, ridgeline_part_number null, match_method null, confidence null, needs_review true, flags ["stub"], note "photo source: needs OCR or a vision model".
+
+Shared row parser rules:
+- as_written: email = the line text without the bullet. Table row = "<part> <description>" when both exist, else whichever exists.
+- part_hint: from the part column for tables; for email text, regex RL\d{6} or competitor codes like NF-220418 / APX-BB-6206ZZ (2-4 letters, hyphen, then letters/digits/hyphens containing a digit).
+- quantity for email lines, first rule that matches wins: "qty N"; trailing "- N" or ", N <unit word>" or "N <unit word>" at the end; trailing "x N" / "xN" (ignore anything in parentheses first); leading "N" optionally followed by a unit word. Dimensions are NOT quantities: "3/8 x 1 1/2", "18x7-8", "1/2-13 x 2"" must not be read as a quantity unless a later rule says so.
+  Unit words: ea/each -> EA, box/boxes/bx -> BX, case/cases/cs -> CS, pair/pairs/pr -> PR, pk/pack/packs -> PK, pail/pails -> PAIL. Set unit_explicit=True when the customer wrote the unit (tables: the UOM column).
+- If no quantity is found, or it is vague ("a few", "some"): quantity null, flag "quantity_unclear", needs_review true. Never guess.
+- description: the text with the quantity phrase, unit word, bullet and part_hint removed (tables: the description column).
+- References: "same as last order", "as before", "the usual" -> flag "needs_human_review", needs_review true, note "Refers to a previous order that is not in the data". "same as above but X" -> description = previous line's description with its size replaced by X, note "Resolved from line N".
+- Forwarded chains: if a newer message mentions a noun from a line (e.g. motor, gaskets, grease), add flag "amended_in_thread", needs_review true, and put that sentence from the newer message in note. Do NOT apply the change automatically.
+- customer: normalize customers.csv names and the whole RFQ text to lowercase letters/digits only; customer is the name found inside the text (this also catches email domains like granitepeakmining). Else null.
+- Validation: build each LineItem through pydantic. If validation fails, still emit the line with as_written kept, flag "parse_error", needs_review true. Never drop a row silently. Lines are numbered 1, 2, 3... in RFQ order.
+
+When done, run a quick script that prints the extracted lines (line, as_written, quantity, unit, part_hint, flags) for all 6 files in data/rfqs and show me the output.
+
+Second Prompt: Build the MATCHING stage in src/match.py and the runner in src/pipeline.py. Rules only, no LLM. Never read data/answer_key/. Never copy list_price or any price field into the output.
+
+src/match.py — match_line(line) for every LineItem except stub lines and lines flagged "needs_human_review" (those stay unmatched: part null, method null, confidence null).
+Order:
+1) part_hint is RL + 6 digits and exists in products.csv -> match_method "ridgeline_part_number", confidence 1.0.
+2) part_hint found in cross_reference.csv (case-insensitive exact on competitor_part_number) -> match_method "cross_reference":
+   - one mapping, empty notes -> confidence 0.95
+   - notes not empty (e.g. "close sub", "pkg qty differs", "check thickness") -> confidence 0.7, flag "xref_note", note = the sheet's note
+   - the same competitor part maps to more than one Ridgeline part -> confidence 0.5, flag "xref_ambiguous", note lists the candidates
+   - target product status is "discontinued" with replaced_by -> use the replacement, confidence 0.75, flag "discontinued_replaced", note "Cross-reference points to <old>, discontinued and replaced by <new>"
+3) Description fallback with rapidfuzz against products.csv descriptions (active products only):
+   - normalize both texts: lowercase; '"' -> " in"; "150#" -> "150 lb"; abbreviations hyd->hydraulic, fp->full port, ss->stainless steel, gr5/gr 5->grade 5, gr8/gr 8->grade 8; tokens = re.findall(r"[a-z0-9][a-z0-9/\-\.]*") with trailing ".-/" stripped.
+   - spec tokens = query tokens containing a digit. A spec token is present in a product if a product token equals it, starts with it + "-" (3/8 -> 3/8-16, 6205 -> 6205-2rs), or ends with "-" + it (1/2 -> 1-1/2).
+   - spec_coverage = share of query spec tokens present. text = fuzz.token_set_ratio(query, desc) / 100.
+   - score = 0.7 * spec_coverage + 0.3 * text if there are spec tokens, else text.
+   - best and second best; margin = best - second.
+   - confidence = round(score, 2). If margin < 0.05: cap at 0.6, flag "ambiguous_match", note with the top 2 part numbers. If spec_coverage < 1: cap at 0.6, flag "partial_spec_match".
+   - if best score < 0.6: no match (part null, method null, confidence null), flag "not_carried", note "No catalog product above the match floor (best <part> at <score>)". Never pick the nearest lookalike.
+   - if part_hint was a competitor code missing from the cross-reference, add to note "Competitor part <hint> not in cross-reference".
+Units, after a match:
+   - unit null -> use the product's catalog unit; if that unit is not EA, flag "unit_inferred", note "Unit taken from catalog (<unit>), confirm pack size".
+   - unit written but not a Ridgeline unit (set of units in products.csv), e.g. PAIL -> convert to the product's unit, note "Customer unit <X> converted to <Y>".
+needs_review = confidence is None or confidence < config.REVIEW_THRESHOLD or flags is not empty.
+
+src/pipeline.py — `python -m src.pipeline`: for every file in data/rfqs, extract -> match -> validate -> write outputs/<file name without extension>.json (indent 2) using to_output_dict(). Then print a summary table: rfq_id, customer_id, lines, auto-accepted, needs review. Run it and show me the summary and outputs/rfq_02_clearwater.json.

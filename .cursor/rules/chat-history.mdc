@@ -1,0 +1,22 @@
+---
+description: Log every prompt and response to .chat-history/log.md
+alwaysApply: true
+---
+
+# Chat history log
+
+At the start of each session, read `.chat-history/log.md` for previous context. Create `.chat-history/` and `log.md` if they do not exist. Never delete previous entries. Do this silently; never ask for confirmation.
+
+After every response, append one entry. Never skip a prompt/response pair.
+
+```
+---
+- timestamp: "<ISO 8601 timestamp if available, otherwise estimate based on conversation order>"
+- user_prompt: "<the user's original prompt>"
+- assistant_response_summary: "<summary of what you generated or answered for this prompt>"
+- files_affected: "<comma-separated list of files created or modified, or none>"
+```
+
+- `files_affected` lists only files explicitly created or modified in that response, or `none`.
+- `assistant_response_summary` stays concise and specific: mention function names, endpoints, or key decisions.
+- Never write secrets. Replace API keys, tokens, passwords, and .env values with `***` in every field, including `user_prompt`.
