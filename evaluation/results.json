@@ -1,0 +1,91 @@
+{
+  "threshold": 0.8,
+  "extraction_accuracy": 1.0,
+  "match_precision": 1.0,
+  "match_recall": 1.0,
+  "additional_metrics": {
+    "line_count_match": {
+      "rfq_01_email": {
+        "predicted": 5,
+        "expected": 5,
+        "match": true
+      },
+      "rfq_02_clearwater": {
+        "predicted": 6,
+        "expected": 6,
+        "match": true
+      },
+      "rfq_03_tricounty": {
+        "predicted": 8,
+        "expected": 8,
+        "match": true
+      }
+    },
+    "abstention_accuracy": 1.0,
+    "auto_accept_rate": 0.684,
+    "auto_accept_precision": 1.0,
+    "review_catch_rate": 1.0,
+    "accuracy_by_match_method": {
+      "description": {
+        "accuracy": 1.0,
+        "n": 5
+      },
+      "ridgeline_part_number": {
+        "accuracy": 1.0,
+        "n": 1
+      },
+      "null": {
+        "accuracy": 1.0,
+        "n": 2
+      },
+      "cross_reference": {
+        "accuracy": 1.0,
+        "n": 11
+      }
+    },
+    "threshold_sweep": {
+      "0.50": {
+        "auto_accept_rate": 0.684,
+        "auto_accept_precision": 1.0
+      },
+      "0.55": {
+        "auto_accept_rate": 0.684,
+        "auto_accept_precision": 1.0
+      },
+      "0.60": {
+        "auto_accept_rate": 0.684,
+        "auto_accept_precision": 1.0
+      },
+      "0.65": {
+        "auto_accept_rate": 0.684,
+        "auto_accept_precision": 1.0
+      },
+      "0.70": {
+        "auto_accept_rate": 0.684,
+        "auto_accept_precision": 1.0
+      },
+      "0.75": {
+        "auto_accept_rate": 0.684,
+        "auto_accept_precision": 1.0
+      },
+      "0.80": {
+        "auto_accept_rate": 0.684,
+        "auto_accept_precision": 1.0
+      },
+      "0.85": {
+        "auto_accept_rate": 0.579,
+        "auto_accept_precision": 1.0
+      },
+      "0.90": {
+        "auto_accept_rate": 0.579,
+        "auto_accept_precision": 1.0
+      },
+      "0.95": {
+        "auto_accept_rate": 0.474,
+        "auto_accept_precision": 1.0
+      }
+    },
+    "n_key_lines": 19,
+    "extra_predicted_lines": []
+  }
+}

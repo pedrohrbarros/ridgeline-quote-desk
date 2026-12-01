@@ -59,3 +59,20 @@ Units, after a match:
 needs_review = confidence is None or confidence < config.REVIEW_THRESHOLD or flags is not empty.
 
 src/pipeline.py — `python -m src.pipeline`: for every file in data/rfqs, extract -> match -> validate -> write outputs/<file name without extension>.json (indent 2) using to_output_dict(). Then print a summary table: rfq_id, customer_id, lines, auto-accepted, needs review. Run it and show me the summary and outputs/rfq_02_clearwater.json.
+
+Third Prompt: Create src/evaluate.py, run with `python -m src.evaluate`. It is the ONLY code allowed to read data/answer_key/. It reads outputs/rfq_01_email.json, rfq_02_clearwater.json, rfq_03_tricounty.json and the matching answer keys, aligns lines by line number, prints the metrics as a readable table and writes evaluation/results.json.
+
+Metrics:
+- extraction_accuracy = key lines where quantity AND unit match exactly / total key lines (missing lines count as wrong; report extra predicted lines).
+- match_precision = lines where we predicted a non-null ridgeline_part_number AND it equals expected_part_number / lines where we predicted a non-null part.
+- match_recall = lines where expected_part_number is non-null AND we predicted it / lines with non-null expected_part_number.
+- additional_metrics:
+  - line_count_match per RFQ (predicted vs expected)
+  - abstention_accuracy = key lines with expected null where we predicted null AND needs_review true / key lines with expected null
+  - auto_accept_rate = lines with needs_review false / all lines
+  - auto_accept_precision = lines with needs_review false that are correct / lines with needs_review false
+  - review_catch_rate = wrong lines that have needs_review true / wrong lines (1.0 if no wrong lines)
+  - accuracy_by_match_method
+  - threshold_sweep: for t in 0.50, 0.55, ..., 0.95: auto_accept_rate and auto_accept_precision if a line were auto-accepted when confidence >= t and flags is empty
+  - n_key_lines
+results.json shape: {"threshold": config.REVIEW_THRESHOLD, "extraction_accuracy": x, "match_precision": x, "match_recall": x, "additional_metrics": {...}}. All values between 0 and 1, rounded to 3 decimals. Run it and show me the printed output.

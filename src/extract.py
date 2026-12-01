@@ -516,11 +516,11 @@ def _apply_reference_rules(fields: dict[str, Any], previous: list[dict[str, Any]
     if same_as_above and previous:
         prior = previous[-1]
         fields["description"] = _replace_size(prior["description"], same_as_above.group(1))
-        fields["note"] = f"Resolved from line {len(previous)}"
+        _add_note(fields, f"Resolved from line {len(previous)}")
 
     if _PREVIOUS_ORDER.search(source):
         _add_flag(fields, "needs_human_review")
-        fields["note"] = _PREVIOUS_ORDER_NOTE
+        _add_note(fields, _PREVIOUS_ORDER_NOTE)
 
 
 def _replace_size(description: str, new_size: str) -> str:
@@ -540,11 +540,7 @@ def _apply_thread_amendments(fields: dict[str, Any], sentences: list[str]) -> No
     if not matched:
         return
     _add_flag(fields, "amended_in_thread")
-    amendment = " ".join(matched)
-    if fields["note"]:
-        fields["note"] = f"{fields['note']} {amendment}"
-    else:
-        fields["note"] = amendment
+    _add_note(fields, " ".join(matched))
 
 
 def _thread_sentences(thread_text: str) -> list[str]:
@@ -579,6 +575,14 @@ def _mentions_any(sentence: str, nouns: set[str]) -> bool:
 def _add_flag(fields: dict[str, Any], flag: str) -> None:
     if flag not in fields["flags"]:
         fields["flags"].append(flag)
+
+
+def _add_note(fields: dict[str, Any], text: str) -> None:
+    text = text.strip()
+    if not text:
+        return
+    current = fields.get("note")
+    fields["note"] = f"{current} {text}" if current else text
 
 
 def _clean_text(text: str) -> str:
