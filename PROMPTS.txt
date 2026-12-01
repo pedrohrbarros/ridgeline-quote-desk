@@ -76,3 +76,39 @@ Metrics:
   - threshold_sweep: for t in 0.50, 0.55, ..., 0.95: auto_accept_rate and auto_accept_precision if a line were auto-accepted when confidence >= t and flags is empty
   - n_key_lines
 results.json shape: {"threshold": config.REVIEW_THRESHOLD, "extraction_accuracy": x, "match_precision": x, "match_recall": x, "additional_metrics": {...}}. All values between 0 and 1, rounded to 3 decimals. Run it and show me the printed output.
+
+Fourth Prompt: Fill README.md. Keep EXACTLY these headings in this order and add no other # or ## headings (### is fine): "# Ridgeline Quote Desk", "## Repository", "## How to Run", "## Approach", "## Evaluation", "## Production". Keep the GitHub URL under Repository. Be concise: short bullets.
+
+How to Run: python -m venv .venv; .\.venv\Scripts\Activate.ps1 (Windows) or source .venv/bin/activate (macOS/Linux); pip install -r requirements.txt; python -m src.pipeline (writes outputs/); python -m src.evaluate (prints metrics, writes evaluation/results.json); python check_submission.py.
+
+Approach:
+- One loader per format (email text, PDF table via pdfplumber, Excel via openpyxl) -> shared row parser -> pydantic schema. Table columns mapped by header name, not position (the RPA bot failed on layout changes). Unparseable or vague lines are flagged, never guessed. Photo (rfq_04) is a stub.
+- Matching: Ridgeline part number (1.0) -> cross-reference sheet (0.95 clean; 0.7 with a sheet note; 0.5 duplicate; 0.75 discontinued -> replaced_by, flagged) -> description fallback (spec tokens must match, rapidfuzz ranks; ambiguous capped at 0.6; below 0.6 = not carried).
+- Most important decision: flag, don't guess. Optimized for precision of auto-accepted lines, not coverage.
+- Model provider and region: no LLM in v1 (rules only, runs inside Ridgeline's US environment, no data leaves). Planned fallback: Claude on AWS Bedrock us-east-1 for free-text extraction and a vision model in a US region for photos.
+- The pipeline never outputs prices; pricing/stock stay in existing systems; every quote is approved by a person.
+- Stubs: photo OCR/vision, "same as last order" (needs ERP order history), LLM fallback.
+
+Evaluation: how each metric in src/evaluate.py is computed; the actual numbers from evaluation/results.json; threshold choice: lowest threshold where auto-accept precision is 1.0 on the answer keys, plus a margin because the labeled set is only 19 lines; cost of a wrong auto-accept >> cost of a review. Growing the set: join 6-12 months of past RFQs to the quotes actually sent in the ERP, auto-align lines, specialists verify a stratified sample (~200 RFQs by format/customer/competitor), add every reviewer correction, keep a holdout of new formats.
+
+Production: a ```mermaid flowchart LR with: Inbox (email + attachments) -> Format router (txt / pdf / xlsx / image / unknown) -> Extractors (rules; LLM fallback US region; OCR/vision for images) -> Schema validation -> Matching (RL# -> cross-reference -> description -> optional LLM rerank) -> Confidence + threshold -> Review UI (quote specialist) -> ERP pricing & stock (existing systems) -> Quote approved & sent by a person. Failure paths: unknown format / validation fail -> Manual queue with reason and original file. Feedback loop: Review UI corrections -> Corrections store -> (cross-reference updates, labeled eval set, threshold re-tuning) -> back to Matching. Monitoring node fed by every stage -> Alerts.
+Then these subsections with 3-5 bullets each:
+### Extraction failures and new formats
+- Never dropped: failed lines are flagged; a failed RFQ goes whole to the manual queue with the reason and the original file attached.
+- Columns mapped by header names and quantity patterns, so layout changes don't break it.
+- Unknown format or parse-failure spike -> samples go to the eval set; add a loader or route to the LLM fallback; regression eval runs before deploy.
+### Monitoring and alerts
+- Track: review rate, override rate of auto-accepted lines (main quality signal), parse failures by format/sender, cross-reference hit rate, time per quote, latency, queue backlog.
+- Alert: override rate of auto-accepted lines > 2% in a week; parse failures > 10% for a format or sender in a day; review rate jumps > 20 points; any pipeline error or backlog > 1 hour.
+### Cost and latency per RFQ
+- Rules path: < 1 s and close to $0 per RFQ.
+- With an LLM fallback on ~30% of RFQs (~4k tokens): roughly $0.01-0.03 and 3-8 s on those; photos via vision ~$0.01-0.05.
+- ~400 RFQs/week -> roughly $10-20/week, against ~75 specialist minutes per RFQ today.
+### Learning from reviewer corrections
+- Every accept/edit in the review UI is stored with as_written, customer, competitor part and the chosen Ridgeline part.
+- Confirmed competitor->Ridgeline pairs (2+ confirmations) are proposed as new cross-reference rows; duplicates and stale rows get cleaned.
+- Customer aliases ("same grease as last order") learned per customer; every correction becomes a labeled eval example; threshold re-tuned monthly from override rates.
+### With two more weeks
+- LLM extraction fallback (Claude on Bedrock us-east-1) with schema-constrained output for free text and email threads.
+- Vision/OCR for photos; ERP order-history lookup for "same as last order".
+- Build the 200-RFQ labeled set from past quotes; embedding search over the catalog; integrate with the review UI.
